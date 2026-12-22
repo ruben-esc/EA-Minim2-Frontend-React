@@ -63,6 +63,12 @@ export const userService = {
       body: JSON.stringify(payload),
     }),
 
+  requestStoreHost: (storeRequestNote?: string) =>
+    request<{ user: User }>(`${BASE}/me/store-host-request`, {
+      method: 'POST',
+      body: JSON.stringify(storeRequestNote?.trim() ? { storeRequestNote: storeRequestNote.trim() } : {}),
+    }),
+
   getOne: (id: string, signal?: AbortSignal) =>
     request<User>(`${BASE}/${id}`, { signal }),
 

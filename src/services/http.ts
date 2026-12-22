@@ -1,4 +1,5 @@
 import { environment } from '../config/environment';
+import { refreshKeycloakToken } from './keycloak';
 
 export class ApiError extends Error {
   status: number;
@@ -16,19 +17,17 @@ export const getAccessToken = () => accessToken;
 let onSessionExpired: (() => void) | null = null;
 export const setOnSessionExpired = (fn: () => void) => { onSessionExpired = fn; };
 
+let tokenRefresher: () => Promise<string | null> = () => refreshKeycloakToken(30);
+export const setTokenRefresher = (fn: () => Promise<string | null>) => { tokenRefresher = fn; };
+
 // Si hay varias peticiones a la vez con 401, solo se hace UN refresh
 let refreshing: Promise<string | null> | null = null;
 
 export function refreshAccessToken(): Promise<string | null> {
   refreshing ??= (async () => {
     try {
-      const res = await fetch(`${environment.apiUrl}/auth/refresh`, {
-        method: 'POST',
-        credentials: 'include', // envía la cookie HttpOnly
-      });
-      if (!res.ok) return null;
-      const data = await res.json();
-      accessToken = data.token; 
+      const nextToken = await tokenRefresher();
+      accessToken = nextToken;
       return accessToken;
     } catch {
       return null;
@@ -44,24 +43,22 @@ export async function request<T>(
   options: RequestInit = {},
   retry = true,
 ): Promise<T> {
-  const isAuthRoute = path.startsWith('/auth/');
   const headers = new Headers(options.headers);
   if (options.body) headers.set('Content-Type', 'application/json');
-  if (accessToken && !isAuthRoute) headers.set('Authorization', `Bearer ${accessToken}`);
+  if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
 
   let res: Response;
   try {
     res = await fetch(`${environment.apiUrl}${path}`, {
       ...options,
       headers,
-      credentials: 'include',
     });
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') throw e;
     throw new ApiError('No se puede conectar con la API', 0);
   }
 
-  if (res.status === 401 && retry && !isAuthRoute) {
+  if (res.status === 401 && retry) {
     const token = await refreshAccessToken();
     if (token) return request<T>(path, options, false); // se reintenta una sola vez
     onSessionExpired?.();
@@ -73,5 +70,4 @@ export async function request<T>(
   }
   if (res.status === 204) return undefined as T;
   return res.json();
-  
 }
