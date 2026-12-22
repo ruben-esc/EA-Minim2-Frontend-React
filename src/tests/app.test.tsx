@@ -5,6 +5,7 @@ import {
   request,
   setAccessToken,
   setOnSessionExpired,
+  setTokenRefresher,
 } from '../services/http';
 import { toQueryString, type ListParams } from '../models/paginated.model';
 import { ProtectedRoute } from '../components/ProtectedRoutes';
@@ -29,6 +30,7 @@ describe('Cliente HTTP y sesión (http.ts)', () => {
   beforeEach(() => {
     setAccessToken(null);
     setOnSessionExpired(() => {});
+    setTokenRefresher(async () => null);
     fetchMock.mockReset();
     vi.stubGlobal('fetch', fetchMock);
   });
@@ -49,36 +51,22 @@ describe('Cliente HTTP y sesión (http.ts)', () => {
     expect(headers.get('Authorization')).toBe('Bearer token-secreto-123');
   });
 
-  it('no envía la cabecera "Authorization" en rutas "/auth/..." aunque haya token en memoria', async () => {
-    setAccessToken('token-secreto-123');
-    fetchMock.mockResolvedValueOnce(jsonResponse({ token: 'nuevo' }));
-
-    await request('/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ email: 'a@b.com', password: '123' }),
-    });
-
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [, init] = fetchMock.mock.calls[0];
-    const headers = new Headers(init?.headers);
-    expect(headers.has('Authorization')).toBe(false);
-  });
-
-  it('renueva el token en un 401 y repite la petición una sola vez con el token nuevo', async () => {
+  it('renueva el token con Keycloak en un 401 y repite la petición una sola vez con el token nuevo', async () => {
     setAccessToken('token-caducado');
+    const refresher = vi.fn(async () => 'token-renovado');
+    setTokenRefresher(refresher);
 
     fetchMock
-      .mockResolvedValueOnce(jsonResponse({ message: 'Expired' }, 401))
-      .mockResolvedValueOnce(jsonResponse({ token: 'token-renovado' }, 200))
+      .mockResolvedValueOnce(jsonResponse({ message: 'El token ha caducado' }, 401))
       .mockResolvedValueOnce(jsonResponse({ data: 'ok' }, 200));
 
     const result = await request<{ data: string }>('/users/me');
 
     expect(result).toEqual({ data: 'ok' });
-    expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect(fetchMock.mock.calls[1][0]).toContain('/auth/refresh');
+    expect(refresher).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
 
-    const retryHeaders = new Headers(fetchMock.mock.calls[2][1]?.headers);
+    const retryHeaders = new Headers(fetchMock.mock.calls[1][1]?.headers);
     expect(retryHeaders.get('Authorization')).toBe('Bearer token-renovado');
   });
 
@@ -137,8 +125,9 @@ describe('ProtectedRoute', () => {
       isAdmin: false,
       canPublishActivities: false,
       login: vi.fn(),
-      loginWithGoogle: vi.fn(),
+      register: vi.fn(),
       logout: vi.fn(),
+      refreshProfile: vi.fn(),
     });
 
     renderWithRouter();
@@ -158,8 +147,9 @@ describe('ProtectedRoute', () => {
       isAdmin: false,
       canPublishActivities: false,
       login: vi.fn(),
-      loginWithGoogle: vi.fn(),
+      register: vi.fn(),
       logout: vi.fn(),
+      refreshProfile: vi.fn(),
     });
 
     renderWithRouter(['ADMIN']);
@@ -179,8 +169,9 @@ describe('ProtectedRoute', () => {
       isAdmin: true,
       canPublishActivities: true,
       login: vi.fn(),
-      loginWithGoogle: vi.fn(),
+      register: vi.fn(),
       logout: vi.fn(),
+      refreshProfile: vi.fn(),
     });
 
     renderWithRouter(['ADMIN']);
@@ -195,8 +186,9 @@ describe('ProtectedRoute', () => {
       isAdmin: false,
       canPublishActivities: false,
       login: vi.fn(),
-      loginWithGoogle: vi.fn(),
+      register: vi.fn(),
       logout: vi.fn(),
+      refreshProfile: vi.fn(),
     });
 
     render(

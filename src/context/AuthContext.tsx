@@ -1,5 +1,13 @@
 import { createContext, useContext, useEffect, useState, useCallback, type ReactNode } from 'react';
-import { request, setAccessToken, refreshAccessToken, setOnSessionExpired } from '../services/http';
+import { request, setAccessToken, setOnSessionExpired } from '../services/http';
+import {
+  initKeycloak,
+  keycloak,
+  loginWithKeycloak,
+  logoutFromKeycloak,
+  refreshKeycloakToken,
+  registerWithKeycloak,
+} from '../services/keycloak';
 import type { User } from '../models';
 
 interface AuthState {
@@ -7,9 +15,10 @@ interface AuthState {
   loading: boolean;
   isAdmin: boolean;
   canPublishActivities: boolean;
-  login: (email: string, password: string) => Promise<void>;
-  loginWithGoogle: (credential: string) => Promise<void>;
+  login: (redirectPath?: string) => Promise<void>;
+  register: (redirectPath?: string) => Promise<void>;
   logout: () => Promise<void>;
+  refreshProfile: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -23,53 +32,65 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
   }, []);
 
+  const refreshProfile = useCallback(async () => {
+    const response = await request<{ user: User }>('/users/me');
+    setUser(response.user);
+  }, []);
+
   useEffect(() => {
-  setOnSessionExpired(clearSession);
+    setOnSessionExpired(clearSession);
 
-  (async () => {
-    try {
+    keycloak.onTokenExpired = () => {
+      void refreshKeycloakToken(30).then((token) => {
+        if (token) {
+          setAccessToken(token);
+        } else {
+          clearSession();
+        }
+      });
+    };
 
-      const token = await refreshAccessToken();
-
-      if (token) {
-      const response = await request<{ user: User }>('/users/me');
-      setUser(response.user);
+    (async () => {
+      try {
+        const authenticated = await initKeycloak();
+        if (authenticated && keycloak.token) {
+          setAccessToken(keycloak.token);
+          const response = await request<{ user: User }>('/users/me');
+          setUser(response.user);
+        }
+      } catch (error) {
+        console.error('ERROR restaurando sesión con Keycloak:', error);
+        clearSession();
+      } finally {
+        setLoading(false);
       }
-    } catch (error) {
-      console.error('ERROR restaurando sesión:', error);
-      clearSession();
-    } finally {
-      setLoading(false);
-    }
-  })();
-}, [clearSession]);
+    })();
+  }, [clearSession]);
 
-  const login = async (email: string, password: string) => {
-    const data = await request<{ token: string; user: User }>('/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ email, password }),
-    });
-    setAccessToken(data.token);
-    setUser(data.user);
+  const login = async (redirectPath = '/') => {
+    await loginWithKeycloak(redirectPath);
   };
 
-  const loginWithGoogle = async (credential: string) => {
-    const data = await request<{ token: string; user: User }>('/auth/google', {
-      method: 'POST',
-      body: JSON.stringify({ credential }),
-    });
-    setAccessToken(data.token);
-    setUser(data.user);
+  const register = async (redirectPath = '/') => {
+    await registerWithKeycloak(redirectPath);
   };
 
   const logout = async () => {
-    try { await request('/auth/logout', { method: 'POST' }); } finally { clearSession(); }
+    clearSession();
+    if (keycloak.authenticated) {
+      await logoutFromKeycloak();
+    }
   };
 
   const value: AuthState = {
-    user, loading, login, loginWithGoogle, logout,
+    user,
+    loading,
+    login,
+    register,
+    logout,
+    refreshProfile,
     isAdmin: user?.role === 'ADMIN',
-    canPublishActivities: Boolean (user),
+    canPublishActivities: Boolean(user),
   };
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

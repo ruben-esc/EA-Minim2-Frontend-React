@@ -72,8 +72,9 @@ describe('NotificationBell', () => {
       isAdmin: false,
       canPublishActivities: true,
       login: vi.fn(),
-      loginWithGoogle: vi.fn(),
+      register: vi.fn(),
       logout: vi.fn(),
+      refreshProfile: vi.fn(),
     });
     mockedNotificationService.getAll.mockResolvedValue({
       notifications: SAMPLE_NOTIFICATIONS,

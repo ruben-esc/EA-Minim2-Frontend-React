@@ -8,6 +8,7 @@ import { CATEGORIES } from '../models';
 import type { UserPreferences as UserPreferencesPayload } from '../models';
 import { categoryService, type CategoryItem } from '../services/category.service';
 import { userService } from '../services/user.service';
+import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { Field } from './Field';
 import { errorMessage, isAbort } from '../utils/api-error';
@@ -96,7 +97,12 @@ function ZoneMapController({
 }
 
 export function UserPreferences() {
+  const { user, refreshProfile } = useAuth();
   const { showToast } = useToast();
+
+  const [storeRequestNote, setStoreRequestNote] = useState('');
+  const [requestingStore, setRequestingStore] = useState(false);
+  const [storeRequestError, setStoreRequestError] = useState<string | null>(null);
 
   const [categoriesList, setCategoriesList] = useState<CategoryItem[]>(DEFAULT_FALLBACK_CATEGORIES);
   const [favoriteCategories, setFavoriteCategories] = useState<string[]>([]);
@@ -586,6 +592,63 @@ export function UserPreferences() {
           </Link>
         </div>
       </form>
+
+      {user?.role === 'USER' && (
+        <div className="kp-panel" style={{ marginTop: '1.5rem', padding: '1.25rem', display: 'grid', gap: '0.75rem' }}>
+          <h2 style={{ margin: 0 }}>Cuenta de tienda (STORE_HOST)</h2>
+          {user.storeHostStatus === 'pending' ? (
+            <p role="status" className="kp-status-banner" style={{ margin: 0 }}>
+              Tu solicitud para operar como tienda está pendiente de aprobación por un administrador.
+            </p>
+          ) : (
+            <>
+              <p className="muted" style={{ margin: 0 }}>
+                {user.storeHostStatus === 'rejected'
+                  ? 'Tu solicitud anterior fue rechazada. Puedes enviar una nueva con más información sobre tu tienda o local.'
+                  : '¿Organizas torneos o eventos en una tienda física? Solicita el rol de tienda y un administrador lo aprobará desde el Backoffice.'}
+              </p>
+              <Field
+                label="Información de la tienda o local (opcional)"
+                name="storeRequestNote"
+                help="Indica brevemente dirección, tipo de eventos o web para ayudar a validar tu solicitud."
+              >
+                <textarea
+                  id="storeRequestNote"
+                  name="storeRequestNote"
+                  maxLength={500}
+                  placeholder="Ej: Tienda de juegos de mesa y TCG en C/ Balmes 120, Barcelona."
+                  value={storeRequestNote}
+                  onChange={(e) => setStoreRequestNote(e.target.value)}
+                />
+              </Field>
+              {storeRequestError && <p role="alert">{storeRequestError}</p>}
+              <div>
+                <button
+                  type="button"
+                  disabled={requestingStore}
+                  onClick={async () => {
+                    if (requestingStore) return;
+                    setRequestingStore(true);
+                    setStoreRequestError(null);
+                    try {
+                      await userService.requestStoreHost(storeRequestNote);
+                      await refreshProfile();
+                      setStoreRequestNote('');
+                      showToast('Solicitud de cuenta de tienda enviada correctamente.');
+                    } catch (err) {
+                      setStoreRequestError(errorMessage(err));
+                    } finally {
+                      setRequestingStore(false);
+                    }
+                  }}
+                >
+                  {requestingStore ? 'Enviando solicitud…' : 'Solicitar cuenta de tienda'}
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
     </section>
   );
 }
